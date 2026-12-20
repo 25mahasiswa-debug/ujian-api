@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Katering Peter</title>
+<style>
+body{font-family:Arial,sans-serif;max-width:900px;margin:20px auto;padding:0 12px;background:#f5f5f5}
+section{background:#fff;padding:14px;margin:12px 0;border-radius:8px}
+input,select,textarea{padding:8px;margin:4px 0;font-size:14px;width:100%;box-sizing:border-box}
+button{padding:8px 12px;margin:2px;cursor:pointer}
+table{width:100%;border-collapse:collapse}
+td,th{border-bottom:1px solid #ddd;padding:6px;text-align:left;font-size:14px}
+.tag{background:#fde2e2;color:#a00;padding:2px 6px;border-radius:4px;margin-right:4px;font-size:12px}
+.off{color:#999}
+#pesan{padding:8px;border-radius:6px;display:none}
+</style>
+</head>
+<body>
+<h1>Katering Peter</h1>
+<div id="pesan"></div>
+
+<section id="loginBox">
+  <h2>Login Staf</h2>
+  <input id="u" placeholder="Username">
+  <input id="p" type="password" placeholder="Password">
+  <button onclick="login()">Masuk</button>
+</section>
+
+<div id="app" style="display:none">
+  <section>
+    <h2>Daftar Menu</h2>
+    <table>
+      <thead><tr><th>Nama</th><th>Kategori</th><th>Harga</th><th>Alergen</th><th>Status</th><th></th></tr></thead>
+      <tbody id="menuBody"></tbody>
+    </table>
+  </section>
+
+  <section>
+    <h2>Buat Pesanan</h2>
+    <input id="nm" placeholder="Nama pemesan">
+    <input id="hp" placeholder="No HP">
+    <input id="tg" type="date">
+    <select id="menuId"></select>
+    <input id="pr" type="number" min="1" placeholder="Jumlah porsi">
+    <textarea id="al" placeholder="Alamat antar"></textarea>
+    <button onclick="buatPesanan()">Simpan Pesanan</button>
+  </section>
+
+  <section>
+    <h2>Antrean Dapur</h2>
+    <table>
+      <thead><tr><th>Tanggal acara</th><th>Pemesan</th><th>Menu</th><th>Alamat</th><th>Status</th><th>Ubah status</th></tr></thead>
+      <tbody id="antreanBody"></tbody>
+    </table>
+  </section>
+
+  <section>
+    <h2>Saran Menu (AI)</h2>
+    <textarea id="cerita" rows="3" placeholder="Ceritakan acaranya, misalnya: arisan ibu-ibu, ada yang alergi udang"></textarea>
+    <button onclick="tanyaAI()">Minta Saran</button>
+    <div id="hasilAI"></div>
+  </section>
+</div>
+
+<script>
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function info(t,ok=true){const e=$('pesan');e.textContent=t;e.style.display='block';e.style.background=ok?'#d4f5d4':'#fbd5d5';}
+async function api(path,method='GET',body){
+  const r=await fetch('index.php'+path,{method,headers:{'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined});
+  let data;try{data=await r.json();}catch(e){data={error:'Jawaban server tidak valid'};}
+  return {ok:r.ok,data};
+}
+async function login(){
+  const r=await api('/login','POST',{username:$('u').value,password:$('p').value});
+  if(!r.ok) return info(r.data.error,false);
+  $('loginBox').style.display='none';$('app').style.display='block';
+  info('Login berhasil');loadMenu();loadAntrean();
+}
+async function loadMenu(){
+  const r=await api('/menu?semua=1');
+  if(!r.ok) return info(r.data.error,false);
+  const al=[['alergi_kacang','kacang'],['alergi_udang','udang'],['alergi_telur','telur'],['alergi_susu','susu']];
+  $('menuBody').innerHTML=r.data.map(m=>`<tr class="${m.aktif==1?'':'off'}"><td>${esc(m.nama)}</td><td>${esc(m.kategori)}</td><td>Rp${esc(m.harga)}</td><td>${al.filter(a=>m[a[0]]==1).map(a=>`<span class="tag">${a[1]}</span>`).join('')}</td><td>${m.aktif==1?'Aktif':'Nonaktif'}</td><td><button onclick="toggle(${Number(m.id)},${m.aktif==1?0:1})">${m.aktif==1?'Nonaktifkan':'Aktifkan'}</button></td></tr>`).join('');
+  $('menuId').innerHTML=r.data.filter(m=>m.aktif==1).map(m=>`<option value="${Number(m.id)}">${esc(m.nama)}</option>`).join('');
+}
+async function toggle(id,aktif){
+  const r=await api('/menu/'+id,'PUT',{aktif});
+  info(r.data.pesan||r.data.error,r.ok);loadMenu();
+}
+async function buatPesanan(){
+  const r=await api('/pesanan','POST',{nama_pemesan:$('nm').value,no_hp:$('hp').value,tanggal_acara:$('tg').value,menu_id:$('menuId').value,porsi:$('pr').value,alamat:$('al').value});
+  info(r.data.pesan||r.data.error,r.ok);
+  if(r.ok) loadAntrean();
+}
+async function loadAntrean(){
+  const r=await api('/antrean');
+  if(!r.ok) return info(r.data.error,false);
+  $('antreanBody').innerHTML=r.data.length?r.data.map(p=>`<tr><td>${esc(p.tanggal_acara)}</td><td>${esc(p.nama_pemesan)}</td><td>${esc(p.nama_menu)} x${esc(p.porsi)}</td><td>${esc(p.alamat)}</td><td>${esc(p.status)}</td><td><button onclick="ubah(${Number(p.id)},'dimasak')">Dimasak</button><button onclick="ubah(${Number(p.id)},'dikirim')">Dikirim</button><button onclick="ubah(${Number(p.id)},'batal')">Batal</button></td></tr>`).join(''):'<tr><td colspan="6">Antrean kosong</td></tr>';
+}
+async function ubah(id,status){
+  const r=await api('/pesanan/'+id+'/status','PUT',{status});
+  info(r.data.pesan||r.data.error,r.ok);loadAntrean();
+}
+async function tanyaAI(){
+  $('hasilAI').textContent='Memproses...';
+  const r=await api('/ai/saran-menu','POST',{cerita:$('cerita').value});
+  if(!r.ok){$('hasilAI').textContent=r.data.error;return;}
+  const d=r.data;
+  $('hasilAI').innerHTML='<b>Alergi terdeteksi:</b> '+(d.alergi_terdeteksi.length?esc(d.alergi_terdeteksi.join(', ')):'-')
+    +'<br><b>Saran AI:</b><br>'+esc(d.saran||d.galat_ai||'-').replace(/\n/g,'<br>')
+    +'<br><br><b>Menu aman:</b> '+d.menu_aman.map(m=>esc(m.nama)).join(', ')
+    +'<br><i>'+esc(d.catatan)+'</i>';
+}
+</script>
+</body>
+</html>
