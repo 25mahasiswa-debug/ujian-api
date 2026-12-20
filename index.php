@@ -128,4 +128,62 @@ if ($r === 'pesanan' && $method === 'PUT' && ($parts[2] ?? '') === 'status') {
     out(['pesan' => 'Status diperbarui']);
 }
 
+// POST /ai/saran-menu
+if ($r === 'ai' && ($parts[1] ?? '') === 'saran-menu' && $method === 'POST') {
+    need_login();
+    need_fields($in, ['cerita']);
+    $cerita = $in['cerita'];
+
+    // Saring alergen lewat kode, bukan lewat AI
+    $kata = ['kacang' => 'alergi_kacang', 'udang' => 'alergi_udang',
+             'telur' => 'alergi_telur', 'susu' => 'alergi_susu'];
+    $sql = 'SELECT id, nama, kategori, harga FROM menu WHERE aktif = 1';
+    $hindari = [];
+    foreach ($kata as $k => $kolom) {
+        if (stripos($cerita, $k) !== false) {
+            $hindari[] = $k;
+            $sql .= " AND $kolom = 0";
+        }
+    }
+    $aman = $db->query($sql)->fetch_all(MYSQLI_ASSOC);
+
+    $saran = null;
+    $galat = null;
+    if ($aman) {
+        $daftar = implode("\n", array_map(
+            fn($m) => "- {$m['nama']} ({$m['kategori']}, Rp{$m['harga']})", $aman));
+        $payload = json_encode([
+            'model' => OMNIROUTE_MODEL,
+            'messages' => [
+                ['role' => 'system', 'content' => 'Kamu asisten katering. Jawab singkat dalam bahasa Indonesia. Sarankan menu HANYA dari daftar yang diberikan, jangan menambah menu lain.'],
+                ['role' => 'user', 'content' => "Cerita pelanggan: $cerita\n\nMenu yang boleh disarankan:\n$daftar"],
+            ],
+        ]);
+        $ch = curl_init(OMNIROUTE_URL);
+        curl_setopt_array($ch, [
+            CURLOPT_POST => true,
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_TIMEOUT => 30,
+            CURLOPT_HTTPHEADER => ['Content-Type: application/json', 'Authorization: Bearer ' . OMNIROUTE_KEY],
+            CURLOPT_POSTFIELDS => $payload,
+        ]);
+        $res = curl_exec($ch);
+        $galat = curl_error($ch) ?: null;
+        curl_close($ch);
+        $j = json_decode($res, true);
+        $saran = $j['choices'][0]['message']['content'] ?? null;
+        if ($saran === null && !$galat) {
+            $galat = $j['error']['message'] ?? 'Jawaban AI tidak sesuai format';
+        }
+    }
+
+    out([
+        'alergi_terdeteksi' => $hindari,
+        'menu_aman' => $aman,
+        'saran' => $saran,
+        'galat_ai' => $galat,
+        'catatan' => 'Petugas tetap memeriksa sebelum pesanan diproses'
+    ]);
+}
+
 out(['error' => 'Endpoint tidak ditemukan'], 404);
